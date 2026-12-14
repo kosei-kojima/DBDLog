@@ -33,6 +33,6 @@ jobs:
             --runtime=python312 \
             --region=asia-northeast1 \
             --source=. \
-            --entry-point=chat_webhook \
+            --entry-point=main \
             --trigger-http \
             --allow-unauthenticated
