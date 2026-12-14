@@ -1,35 +1,38 @@
 name: Deploy to Cloud Run functions
 
 on:
-    push:
-        branches:
-            - main
+  push:
+    branches:
+      - main
 
 permissions:
-    contents: read
-    id-token: write
+  contents: read
+  id-token: write
 
 jobs:
-    deploy:
-        runs-on: ubuntu-latest
+  deploy:
+    runs-on: ubuntu-latest
 
-        steps:
-            - name: Checkout code
-              uses: actions/checkout@v4
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-            - name: Authenticate to Google Cloud
-              id: auth
-              uses: google-github-actions/auth@v2
-              with:
-                  workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-                  service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
 
-            - name: Deploy Cloud Run function
-              uses: google-github-actions/deploy-cloud-functions@v2
-              with:
-                  name: DBD-log
-                  runtime: python312
-                  entry_point: main
-                  region: asia-northeast1
-                  source_dir: ./
-                  gen2: true
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Cloud Run function
+        run: |
+          gcloud functions deploy DBD-log \
+            --gen2 \
+            --runtime=python312 \
+            --region=asia-northeast1 \
+            --source=. \
+            --entry-point=chat_webhook \
+            --trigger-http \
+            --allow-unauthenticated
