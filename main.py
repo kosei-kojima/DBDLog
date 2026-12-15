@@ -12,7 +12,7 @@ def main(request):
     
     if "addedToSpacePayload" in chat_event or event.get("type") == "ADDED_TO_SPACE":
         space_type = chat_event.get("space", {}).get("type") or event.get("space", {}).get("type")
-        if space_type == "DM":
+        if space_type == "DIRECT_MESSAGE":
             return cards.setting_card()
 
     return {}
