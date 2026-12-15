@@ -69,6 +69,18 @@ def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
     }
 
 
+def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
+    chat_event = event.get("chat") or {}
+    message = (chat_event.get("buttonClickedPayload") or {}).get("message")
+    if not message:
+        return {}
+    return {
+        "hostAppDataAction": {
+            "chatDataAction": {"updateMessageAction": {"message": message}}
+        }
+    }
+
+
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
     if not user_id:
@@ -81,7 +93,7 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
         "user_name": setting_info["user_name"],
         "to_email": setting_info["to_email"],
     }, merge=True)
-    return {}
+    return _silent_card_response(event)
 
 @functions_framework.http
 def main(request):
