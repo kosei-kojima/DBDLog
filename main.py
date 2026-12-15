@@ -1,7 +1,11 @@
+import logging
 from typing import Any, Optional
 import cards
 import functions_framework
 from google.cloud import firestore
+
+logger = logging.getLogger(__name__)
+
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
     chat_event = event.get("chat") or {}
@@ -71,13 +75,29 @@ def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
 
 def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
     chat_event = event.get("chat") or {}
-    message = (chat_event.get("buttonClickedPayload") or {}).get("message")
-    if not message:
+    button_payload = chat_event.get("buttonClickedPayload") or {}
+    message = button_payload.get("message")
+    if not isinstance(message, dict):
+        logger.error(
+            "save_setting event has no clicked message; chat_fields=%s button_payload_fields=%s",
+            sorted(chat_event),
+            sorted(button_payload),
+        )
+        return {}
+    if not isinstance(message.get("name"), str) or not message["name"]:
+        logger.error(
+            "save_setting clicked message has no resource name; message_fields=%s",
+            sorted(message),
+        )
         return {}
     message_update = {"name": message["name"]}
     for field in ("text", "cards", "cardsV2", "fallbackText"):
         if field in message:
             message_update[field] = message[field]
+    logger.info(
+        "save_setting response action=updateMessageAction message_fields=%s",
+        sorted(message_update),
+    )
     return {
         "hostAppDataAction": {
             "chatDataAction": {
@@ -89,6 +109,20 @@ def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
 
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
+    common_event = event.get("commonEventObject") or {}
+    chat_event = event.get("chat") or {}
+    button_payload = chat_event.get("buttonClickedPayload") or {}
+    clicked_message = button_payload.get("message")
+    logger.info(
+        "save_setting event shape top_level_fields=%s common_event_fields=%s chat_fields=%s button_payload_fields=%s message_fields=%s form_input_fields=%s user_id_present=%s",
+        sorted(event),
+        sorted(common_event),
+        sorted(chat_event),
+        sorted(button_payload),
+        sorted(clicked_message) if isinstance(clicked_message, dict) else [],
+        sorted(common_event.get("formInputs") or {}),
+        bool(user_id),
+    )
     if not user_id:
         return _message_response(event, "ユーザー情報を取得できないため、保存できませんでした。")
 
@@ -99,6 +133,7 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
         "user_name": setting_info["user_name"],
         "to_email": setting_info["to_email"],
     }, merge=True)
+    logger.info("save_setting Firestore write completed")
     return _silent_card_response(event)
 
 @functions_framework.http
