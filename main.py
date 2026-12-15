@@ -74,9 +74,15 @@ def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
     message = (chat_event.get("buttonClickedPayload") or {}).get("message")
     if not message:
         return {}
+    message_update = {"name": message["name"]}
+    for field in ("text", "cards", "cardsV2", "fallbackText"):
+        if field in message:
+            message_update[field] = message[field]
     return {
         "hostAppDataAction": {
-            "chatDataAction": {"updateMessageAction": {"message": message}}
+            "chatDataAction": {
+                "updateMessageAction": {"message": message_update}
+            }
         }
     }
 
