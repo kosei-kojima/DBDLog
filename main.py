@@ -1,4 +1,5 @@
 import functions_framework
+import cards
 
 @functions_framework.http
 def main(request):
@@ -7,15 +8,11 @@ def main(request):
         return {"status": "ok"}
 
     event = request.get_json(silent=True) or {}
+    chat_event = event.get("chat", {})
     
-    return {
-        "hostAppDataAction": {
-            "chatDataAction": {
-                "createMessageAction": {
-                    "message": {
-                        "text": "DBD-Log からの返信テスト成功です！"
-                    }
-                }
-            }
-        }
-    }
+    if "addedToSpacePayload" in chat_event or event.get("type") == "ADDED_TO_SPACE":
+        space_type = chat_event.get("space", {}).get("type") or event.get("space", {}).get("type")
+        if space_type == "DM":
+            return cards.setting_card()
+
+    return {}
