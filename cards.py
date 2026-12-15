@@ -1,17 +1,18 @@
 import card_component as cc
 
 def setting_card() -> dict:
-    card_header = cc.header(title="送信先の設定", subtitle="DBD Log")
+    card_header = cc.header(title="設定", subtitle="必要な項目を入力してください。")
     
     sections = [
         {
+            "header": "送信名",
             "widgets": [
-                {
-                    "textParagraph": {
-                        "text": "レポートを送るメールアドレスを登録します。"
-                    }
-                },
-            ]
+                cc.text_input(
+                    name="user_name",
+                    label="氏名",
+                    hint="例: 山田 太郎",
+                ),
+            ],
         },
         {
             "header": "通知先メールアドレス",
