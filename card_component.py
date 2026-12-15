@@ -45,7 +45,12 @@ def button(text: str, function: str, color: Optional[dict[str,float]] = None) ->
     return {
         "text": text,
         "color": color or DEFAULT_BLUE,
-        "onClick": {"action": {"function": function}}
+        "onClick": {
+            "action": {
+                "function": function,
+                "parameters": [{"key": "action", "value": function}],
+            }
+        }
     }
     
 def button_list(buttons: list[dict]) -> dict:

@@ -1,5 +1,73 @@
-import functions_framework
+from typing import Any, Optional
 import cards
+import functions_framework
+from google.cloud import firestore
+
+def extract_user_id(event: dict[str, Any]) -> Optional[str]:
+    chat_event = event.get("chat") or {}
+    user = (
+        chat_event.get("user")
+        or (chat_event.get("buttonClickedPayload") or {}).get("user")
+        or (chat_event.get("addedToSpacePayload") or {}).get("user")
+        or (chat_event.get("messagePayload") or {}).get("user")
+        or event.get("user")
+        or {}
+    )
+    return user.get("name")
+
+def _text_input_value(form_inputs: dict[str, Any], legacy_inputs: dict[str, Any], name: str) -> str:
+    values = (
+        ((form_inputs.get(name) or {}).get("stringInputs") or {}).get("value")
+        or []
+    )
+    if not values:
+        legacy_value = legacy_inputs.get(name, "")
+        values = legacy_value if isinstance(legacy_value, list) else [legacy_value]
+    return values[0] if values and isinstance(values[0], str) else ""
+
+def extract_setting_values(event: dict[str, Any]) -> dict[str, str]:
+    common_event = event.get("commonEventObject") or {}
+    legacy_common = event.get("common") or {}
+    form_inputs = (
+        common_event.get("formInputs")
+        or legacy_common.get("formInputs")
+        or event.get("formInputs")
+        or {}
+    )
+    legacy_inputs = event.get("formInput") or {}
+
+    return {
+        name: _text_input_value(form_inputs, legacy_inputs, name)
+        for name in ("user_name", "to_email")
+    }
+
+def is_save_setting_click(event: dict[str, Any]) -> bool:
+    chat_event = event.get("chat") or {}
+    is_click = (
+        event.get("type") == "CARD_CLICKED"
+        or "buttonClickedPayload" in chat_event
+    )
+    action = event.get("action") or {}
+    common_event = event.get("commonEventObject") or {}
+    parameters = common_event.get("parameters") or {}
+    action_name = (
+        parameters.get("action")
+        or common_event.get("invokedFunction")
+        or action.get("actionMethodName")
+    )
+    return is_click and action_name == "save_setting"
+
+def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
+    user_id = extract_user_id(event)
+    setting_info = extract_setting_values(event)
+    document_id = user_id.rsplit("/", 1)[-1]
+    db = firestore.Client(database="dbd-log-setting-data")
+    db.collection("setting-data").document(document_id).set({
+        "user_name": setting_info["user_name"],
+        "to_email": setting_info["to_email"],
+    }, merge=True)
+    
+    return {}
 
 @functions_framework.http
 def main(request):
@@ -7,19 +75,21 @@ def main(request):
         return {"status": "ok"}
 
     event = request.get_json(silent=True) or {}
-    chat_event = event.get("chat", {})
-    
+    chat_event = event.get("chat") or {}
+    if is_save_setting_click(event):
+        return handle_save_setting(event)
+
     if "addedToSpacePayload" in chat_event or event.get("type") == "ADDED_TO_SPACE":
         added_payload = chat_event.get("addedToSpacePayload") or {}
         spaces = (
-            chat_event.get("space", {}),
-            added_payload.get("space", {}),
-            event.get("space", {}),
+            chat_event.get("space"),
+            added_payload.get("space"),
+            event.get("space"),
         )
         if any(
-            space.get(space_type_field) in {"DM", "DIRECT_MESSAGE"}
+            (space or {}).get(field) in {"DM", "DIRECT_MESSAGE"}
             for space in spaces
-            for space_type_field in ("type", "spaceType")
+            for field in ("type", "spaceType")
         ):
             return cards.setting_card()
 
