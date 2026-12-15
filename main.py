@@ -59,6 +59,10 @@ def is_save_setting_click(event: dict[str, Any]) -> bool:
 
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
+    if not user_id:
+        print("user_id: UnFound!!")
+        return {}
+
     setting_info = extract_setting_values(event)
     document_id = user_id.rsplit("/", 1)[-1]
     db = firestore.Client(database="dbd-log-setting-data")
@@ -66,7 +70,6 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
         "user_name": setting_info["user_name"],
         "to_email": setting_info["to_email"],
     }, merge=True)
-    
     return {}
 
 @functions_framework.http
