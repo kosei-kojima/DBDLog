@@ -4,11 +4,9 @@ import cards
 import functions_framework
 from google.cloud import firestore
 
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-if not logger.handlers:
-    logger.addHandler(logging.StreamHandler())
-logger.propagate = False
 
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
