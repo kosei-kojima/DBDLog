@@ -5,6 +5,7 @@ import functions_framework
 from google.cloud import firestore
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
