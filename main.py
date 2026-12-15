@@ -57,11 +57,22 @@ def is_save_setting_click(event: dict[str, Any]) -> bool:
     )
     return is_click and action_name == "save_setting"
 
+
+def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
+    message = {"text": text}
+    if "commonEventObject" not in event and "chat" not in event:
+        return message
+    return {
+        "hostAppDataAction": {
+            "chatDataAction": {"createMessageAction": {"message": message}}
+        }
+    }
+
+
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
     if not user_id:
-        print("user_id: UnFound!!")
-        return {}
+        return _message_response(event, "ユーザー情報を取得できないため、保存できませんでした。")
 
     setting_info = extract_setting_values(event)
     document_id = user_id.rsplit("/", 1)[-1]
