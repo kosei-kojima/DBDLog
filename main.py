@@ -6,6 +6,9 @@ from google.cloud import firestore
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+if not logger.handlers:
+    logger.addHandler(logging.StreamHandler())
+logger.propagate = False
 
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
