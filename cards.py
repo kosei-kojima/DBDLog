@@ -138,18 +138,17 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                             function="showText",
                             apply_default_color=False,
                         ),
+                        cc.button(
+                            text="設定を変更",
+                            function="change_setting",
+                            apply_default_color=False,
+                        ),
                     ]
                 )
             ],
         },
     ]
-    card_actions = [
-        cc.card_action(
-            action_label="設定を変更",
-            function="change_setting",
-        )
-    ]
-    
+
     return cc.create_card(
         card_id="log",
         header=cc.header(
@@ -157,7 +156,6 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
             subtitle="業務内容と進捗を入力してください。",
         ),
         sections=sections,
-        card_actions=card_actions,
         is_update=is_update,
         message_name=message_name,
     )

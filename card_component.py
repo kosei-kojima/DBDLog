@@ -3,7 +3,7 @@ from typing import Any, Optional
 CLOUD_RUN_URL = "https://dbd-log-kncmmn6wjq-an.a.run.app"
 DEFAULT_BLUE = {"red": 0.102, "green": 0.451, "blue": 0.910, "alpha": 1.0}
 
-def create_card(card_id: str, header: dict[str, Any], sections: list[dict[str, Any]], card_actions: Optional[list[dict[str, Any]]] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
+def create_card(card_id: str, header: dict[str, Any], sections: list[dict[str, Any]], is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
     if is_update and not message_name:
         raise ValueError("message_nameは更新では必須項目です")
     if not is_update and message_name is not None:
@@ -20,8 +20,6 @@ def create_card(card_id: str, header: dict[str, Any], sections: list[dict[str, A
             }
         ]
     }
-    if card_actions is not None:
-        message["cardsV2"][0]["card"]["cardActions"] = card_actions
     if message_name:
         message["name"] = message_name
 
@@ -43,24 +41,6 @@ def header( title: str, subtitle: str = "", image_url: str = "",) -> dict[str, A
     if image_url:
         result["imageUrl"] = image_url
     return result
-
-def card_action(action_label: str, function: str, extra_params: Optional[dict[str, str]] = None,) -> dict[str, Any]:
-    parameters = [{"key": "action", "value": function}]
-    if extra_params:
-        parameters.extend(
-            {"key": key, "value": str(value)}
-            for key, value in extra_params.items()
-        )
-
-    return {
-        "actionLabel": action_label,
-        "onClick": {
-            "action": {
-                "function": CLOUD_RUN_URL,
-                "parameters": parameters,
-            }
-        },
-    }
 
 def text_input(name: str, label: str, hint: str = "", value: str = "", input_type: str = "SINGLE_LINE",) -> dict[str, Any]:
     return {

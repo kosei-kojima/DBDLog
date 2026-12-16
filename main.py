@@ -46,12 +46,15 @@ def extract_setting_values(event: dict[str, Any]) -> dict[str, str]:
         for name in ("user_name", "to_email")
     }
 
-def is_save_setting_click(event: dict[str, Any]) -> bool:
+def clicked_action_name(event: dict[str, Any]) -> Optional[str]:
     chat_event = event.get("chat") or {}
     is_click = (
         event.get("type") == "CARD_CLICKED"
         or "buttonClickedPayload" in chat_event
     )
+    if not is_click:
+        return None
+
     action = event.get("action") or {}
     common_event = event.get("commonEventObject") or {}
     parameters = common_event.get("parameters") or {}
@@ -60,7 +63,11 @@ def is_save_setting_click(event: dict[str, Any]) -> bool:
         or common_event.get("invokedFunction")
         or action.get("actionMethodName")
     )
-    return is_click and action_name == "save_setting"
+    return action_name if isinstance(action_name, str) else None
+
+
+def is_save_setting_click(event: dict[str, Any]) -> bool:
+    return clicked_action_name(event) == "save_setting"
 
 
 def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
@@ -99,6 +106,31 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     }, merge=True)
     return cards.log_card()
 
+
+def handle_change_setting(event: dict[str, Any]) -> dict[str, Any]:
+    user_id = extract_user_id(event)
+    if not user_id:
+        return _message_response(
+            event,
+            "ユーザー情報を取得できないため、設定を表示できませんでした。",
+        )
+
+    document_id = user_id.rsplit("/", 1)[-1]
+    if not document_id:
+        return _message_response(
+            event,
+            "ユーザー情報を取得できないため、設定を表示できませんでした。",
+        )
+
+    db = firestore.Client(database="dbd-log-setting-data")
+    snapshot = db.collection("setting-data").document(document_id).get()
+    setting_info = snapshot.to_dict() or {}
+    return cards.setting_card(
+        user_name=setting_info.get("user_name") or "",
+        to_email=setting_info.get("to_email") or "",
+    )
+
+
 def _is_direct_message_added(event: dict[str, Any]) -> bool:
     chat_event = event.get("chat") or {}
     added_payload = chat_event.get("addedToSpacePayload") or {}
@@ -124,8 +156,11 @@ def main(request):
     if not isinstance(event, dict):
         return "Expected a JSON object", 400
 
-    if is_save_setting_click(event):
+    action_name = clicked_action_name(event)
+    if action_name == "save_setting":
         return handle_save_setting(event)
+    if action_name == "change_setting":
+        return handle_change_setting(event)
 
     chat_event = event.get("chat") or {}
     is_added_to_space = (
@@ -133,17 +168,6 @@ def main(request):
         or event.get("type") == "ADDED_TO_SPACE"
     )
     if is_added_to_space and _is_direct_message_added(event):
-        user_id = extract_user_id(event)
-        setting_info = {}
-        if user_id:
-            document_id = user_id.rsplit("/", 1)[-1]
-            if document_id:
-                db = firestore.Client(database="dbd-log-setting-data")
-                snapshot = db.collection("setting-data").document(document_id).get()
-                setting_info = snapshot.to_dict() or {}
-        return cards.setting_card(
-            user_name=setting_info.get("user_name") or "",
-            to_email=setting_info.get("to_email") or "",
-        )
+        return handle_change_setting(event)
 
     return {}
