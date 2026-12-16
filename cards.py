@@ -1,4 +1,5 @@
 from typing import Any, Optional
+from html import escape
 import card_component as cc
 
 
@@ -49,7 +50,7 @@ def setting_card(user_name: str = "", to_email: str = "", message_name: Optional
     )
 
 
-def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
+def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", report_preview: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
     if is_update and message_name is None:
         raise ValueError("message_nameは更新では必須項目です")
 
@@ -125,6 +126,21 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                 ),
             ],
         },
+    ]
+    if report_preview is not None:
+        sections.append(
+            {
+                "header": "日報プレビュー",
+                "widgets": [
+                    {
+                        "textParagraph": {
+                            "text": escape(report_preview).replace("\n", "<br>"),
+                        }
+                    }
+                ],
+            }
+        )
+    sections.append(
         {
             "widgets": [
                 cc.button_list(
@@ -136,6 +152,7 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                         cc.button(
                             text="現在の文章を確認",
                             function="showText",
+                            extra_params={"current_count": str(len(task_list))},
                             apply_default_color=False,
                         ),
                         cc.button(
@@ -147,7 +164,7 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                 )
             ],
         },
-    ]
+    )
 
     return cc.create_card(
         card_id="log",

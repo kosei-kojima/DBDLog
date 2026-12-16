@@ -1,5 +1,6 @@
 from typing import Any, Optional
 import cards
+import daily_report_template
 import functions_framework
 from google.cloud import firestore
 
@@ -166,10 +167,58 @@ def handle_task_row_change(event: dict[str, Any], action_name: str) -> dict[str,
         message_name=message_name,
     )
 
-def handle_change_setting(
-    event: dict[str, Any],
-    update_existing_message: bool = False,
-) -> dict[str, Any]:
+def handle_show_text(event: dict[str, Any]) -> dict[str, Any]:
+    message_name = extract_message_name(event)
+    if not message_name:
+        return _message_response(event, "日報カードを更新できませんでした。")
+
+    user_id = extract_user_id(event)
+    if not user_id:
+        return _message_response(event, "ユーザー情報を取得できないため、日報を作成できませんでした。")
+
+    common_event = event.get("commonEventObject") or {}
+    parameters = common_event.get("parameters") or {}
+    try:
+        current_count = int(parameters.get("current_count"))
+    except (TypeError, ValueError):
+        return _message_response(event, "業務行の情報を取得できませんでした。")
+    if current_count < 1:
+        return _message_response(event, "業務行の情報を取得できませんでした。")
+
+    form_inputs = common_event.get("formInputs") or {}
+    legacy_inputs = event.get("formInput") or {}
+    tasks = [
+        {
+            "title": _text_input_value(form_inputs, legacy_inputs, f"task_title_{row_number}"),
+            "progress": _text_input_value(form_inputs, legacy_inputs, f"task_progress_{row_number}"),
+        }
+        for row_number in range(1, current_count + 1)
+    ]
+    issues = _text_input_value(form_inputs, legacy_inputs, "issues")
+    tomorrow = _text_input_value(form_inputs, legacy_inputs, "tomorrow")
+    document_id = user_id.rsplit("/", 1)[-1]
+    if not document_id:
+        return _message_response(event, "ユーザー情報を取得できないため、日報を作成できませんでした。")
+
+    db = firestore.Client(database="dbd-log-setting-data")
+    snapshot = db.collection("setting-data").document(document_id).get()
+    setting_info = snapshot.to_dict() or {}
+    report = daily_report_template.render_daily_report(
+        user_name=setting_info.get("user_name") or "",
+        tasks=tasks,
+        issues=issues,
+        tomorrow=tomorrow,
+    )
+    return cards.log_card(
+        tasks=tasks,
+        issues=issues,
+        tomorrow=tomorrow,
+        report_preview=report,
+        is_update=True,
+        message_name=message_name,
+    )
+
+def handle_change_setting(event: dict[str, Any], update_existing_message: bool = False,) -> dict[str, Any]:
     message_name = extract_message_name(event) if update_existing_message else None
     if update_existing_message and not message_name:
         return _message_response(event, "設定カードを更新できませんでした。")
@@ -228,6 +277,8 @@ def main(request):
         return handle_save_setting(event)
     if action_name == "change_setting":
         return handle_change_setting(event, update_existing_message=True)
+    if action_name == "showText":
+        return handle_show_text(event)
     if action_name in {"addTaskRow", "removeTaskRow"}:
         return handle_task_row_change(event, action_name)
 
