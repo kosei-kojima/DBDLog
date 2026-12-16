@@ -66,6 +66,19 @@ def clicked_action_name(event: dict[str, Any]) -> Optional[str]:
     return action_name if isinstance(action_name, str) else None
 
 
+def extract_message_name(event: dict[str, Any]) -> Optional[str]:
+    chat_event = event.get("chat") or {}
+    button_payload = chat_event.get("buttonClickedPayload") or {}
+    message = (
+        button_payload.get("message")
+        or (chat_event.get("messagePayload") or {}).get("message")
+        or event.get("message")
+        or {}
+    )
+    message_name = message.get("name")
+    return message_name if isinstance(message_name, str) and message_name else None
+
+
 def is_save_setting_click(event: dict[str, Any]) -> bool:
     return clicked_action_name(event) == "save_setting"
 
@@ -90,6 +103,10 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
             "ユーザー情報を取得できないため、保存できませんでした。",
         )
 
+    message_name = extract_message_name(event)
+    if not message_name:
+        return _message_response(event, "設定カードを更新できませんでした。")
+
     setting_info = extract_setting_values(event)
     document_id = user_id.rsplit("/", 1)[-1]
     if not document_id:
@@ -103,19 +120,12 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
         "user_name": setting_info["user_name"],
         "to_email": setting_info["to_email"],
     }, merge=True)
-    return cards.log_card()
+    return cards.log_card(is_update=True, message_name=message_name)
+
 
 def handle_task_row_change(event: dict[str, Any], action_name: str) -> dict[str, Any]:
-    chat_event = event.get("chat") or {}
-    button_payload = chat_event.get("buttonClickedPayload") or {}
-    message = (
-        button_payload.get("message")
-        or (chat_event.get("messagePayload") or {}).get("message")
-        or event.get("message")
-        or {}
-    )
-    message_name = message.get("name")
-    if not isinstance(message_name, str) or not message_name:
+    message_name = extract_message_name(event)
+    if not message_name:
         return _message_response(event, "日報カードを更新できませんでした。")
 
     common_event = event.get("commonEventObject") or {}
@@ -156,7 +166,14 @@ def handle_task_row_change(event: dict[str, Any], action_name: str) -> dict[str,
         message_name=message_name,
     )
 
-def handle_change_setting(event: dict[str, Any]) -> dict[str, Any]:
+def handle_change_setting(
+    event: dict[str, Any],
+    update_existing_message: bool = False,
+) -> dict[str, Any]:
+    message_name = extract_message_name(event) if update_existing_message else None
+    if update_existing_message and not message_name:
+        return _message_response(event, "設定カードを更新できませんでした。")
+
     user_id = extract_user_id(event)
     if not user_id:
         return _message_response(
@@ -177,6 +194,7 @@ def handle_change_setting(event: dict[str, Any]) -> dict[str, Any]:
     return cards.setting_card(
         user_name=setting_info.get("user_name") or "",
         to_email=setting_info.get("to_email") or "",
+        message_name=message_name,
     )
 
 
@@ -209,7 +227,7 @@ def main(request):
     if action_name == "save_setting":
         return handle_save_setting(event)
     if action_name == "change_setting":
-        return handle_change_setting(event)
+        return handle_change_setting(event, update_existing_message=True)
     if action_name in {"addTaskRow", "removeTaskRow"}:
         return handle_task_row_change(event, action_name)
 
