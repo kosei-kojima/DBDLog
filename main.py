@@ -13,17 +13,22 @@ def extract_user_id(event: dict[str, Any]) -> Optional[str]:
         or event.get("user")
         or {}
     )
-    return user.get("name")
+    user_name = user.get("name")
+    return user_name if isinstance(user_name, str) and user_name else None
+
 
 def _text_input_value(form_inputs: dict[str, Any], legacy_inputs: dict[str, Any], name: str) -> str:
-    values = (
-        ((form_inputs.get(name) or {}).get("stringInputs") or {}).get("value")
-        or []
-    )
-    if not values:
-        legacy_value = legacy_inputs.get(name, "")
-        values = legacy_value if isinstance(legacy_value, list) else [legacy_value]
-    return values[0] if values and isinstance(values[0], str) else ""
+    input_data = form_inputs.get(name) or {}
+    string_inputs = input_data.get("stringInputs") or {}
+    values = string_inputs.get("value") or []
+    if values and isinstance(values[0], str):
+        return values[0]
+
+    legacy_value = legacy_inputs.get(name, "")
+    if isinstance(legacy_value, list):
+        legacy_value = legacy_value[0] if legacy_value else ""
+    return legacy_value if isinstance(legacy_value, str) else ""
+
 
 def extract_setting_values(event: dict[str, Any]) -> dict[str, str]:
     common_event = event.get("commonEventObject") or {}
@@ -64,29 +69,8 @@ def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
         return message
     return {
         "hostAppDataAction": {
-            "chatDataAction": {"createMessageAction": {"message": message}}
-        }
-    }
-
-
-def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
-    chat_event = event.get("chat") or {}
-    button_payload = chat_event.get("buttonClickedPayload") or {}
-    message = button_payload.get("message")
-    if (
-        not isinstance(message, dict)
-        or not isinstance(message.get("name"), str)
-        or not message["name"]
-    ):
-        return {}
-    message_update = cards.setting_card()["hostAppDataAction"]["chatDataAction"][
-        "createMessageAction"
-    ]["message"]
-    message_update["name"] = message["name"]
-    return {
-        "hostAppDataAction": {
             "chatDataAction": {
-                "updateMessageAction": {"message": message_update}
+                "createMessageAction": {"message": message},
             }
         }
     }
@@ -95,39 +79,71 @@ def _silent_card_response(event: dict[str, Any]) -> dict[str, Any]:
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
     if not user_id:
-        return _message_response(event, "ユーザー情報を取得できないため、保存できませんでした。")
+        return _message_response(
+            event,
+            "ユーザー情報を取得できないため、保存できませんでした。",
+        )
 
     setting_info = extract_setting_values(event)
     document_id = user_id.rsplit("/", 1)[-1]
+    if not document_id:
+        return _message_response(
+            event,
+            "ユーザー情報を取得できないため、保存できませんでした。",
+        )
+
     db = firestore.Client(database="dbd-log-setting-data")
     db.collection("setting-data").document(document_id).set({
         "user_name": setting_info["user_name"],
         "to_email": setting_info["to_email"],
     }, merge=True)
-    return _silent_card_response(event)
+    return cards.log_card()
+
+def _is_direct_message_added(event: dict[str, Any]) -> bool:
+    chat_event = event.get("chat") or {}
+    added_payload = chat_event.get("addedToSpacePayload") or {}
+    spaces = (
+        chat_event.get("space"),
+        added_payload.get("space"),
+        event.get("space"),
+    )
+    return any(
+        (space or {}).get(field) in {"DM", "DIRECT_MESSAGE"}
+        for space in spaces
+        for field in ("type", "spaceType")
+    )
 
 @functions_framework.http
 def main(request):
     if request.method == "GET":
         return {"status": "ok"}
 
-    event = request.get_json(silent=True) or {}
-    chat_event = event.get("chat") or {}
+    event = request.get_json(silent=True)
+    if event is None:
+        event = {}
+    if not isinstance(event, dict):
+        return "Expected a JSON object", 400
+
     if is_save_setting_click(event):
         return handle_save_setting(event)
 
-    if "addedToSpacePayload" in chat_event or event.get("type") == "ADDED_TO_SPACE":
-        added_payload = chat_event.get("addedToSpacePayload") or {}
-        spaces = (
-            chat_event.get("space"),
-            added_payload.get("space"),
-            event.get("space"),
+    chat_event = event.get("chat") or {}
+    is_added_to_space = (
+        "addedToSpacePayload" in chat_event
+        or event.get("type") == "ADDED_TO_SPACE"
+    )
+    if is_added_to_space and _is_direct_message_added(event):
+        user_id = extract_user_id(event)
+        setting_info = {}
+        if user_id:
+            document_id = user_id.rsplit("/", 1)[-1]
+            if document_id:
+                db = firestore.Client(database="dbd-log-setting-data")
+                snapshot = db.collection("setting-data").document(document_id).get()
+                setting_info = snapshot.to_dict() or {}
+        return cards.setting_card(
+            user_name=setting_info.get("user_name") or "",
+            to_email=setting_info.get("to_email") or "",
         )
-        if any(
-            (space or {}).get(field) in {"DM", "DIRECT_MESSAGE"}
-            for space in spaces
-            for field in ("type", "spaceType")
-        ):
-            return cards.setting_card()
 
     return {}
