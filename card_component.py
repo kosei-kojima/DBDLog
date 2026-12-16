@@ -47,7 +47,7 @@ def button(text: str, function: str, color: Optional[dict[str,float]] = None) ->
         "color": color or DEFAULT_BLUE,
         "onClick": {
             "action": {
-                "function": function,
+                "function": "https://dbd-log-kncmmn6wjq-an.a.run.app",
                 "parameters": [{"key": "action", "value": function}],
             }
         }
