@@ -82,7 +82,6 @@ def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
         }
     }
 
-
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
     if not user_id:
@@ -106,6 +105,56 @@ def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     }, merge=True)
     return cards.log_card()
 
+def handle_task_row_change(event: dict[str, Any], action_name: str) -> dict[str, Any]:
+    chat_event = event.get("chat") or {}
+    button_payload = chat_event.get("buttonClickedPayload") or {}
+    message = (
+        button_payload.get("message")
+        or (chat_event.get("messagePayload") or {}).get("message")
+        or event.get("message")
+        or {}
+    )
+    message_name = message.get("name")
+    if not isinstance(message_name, str) or not message_name:
+        return _message_response(event, "日報カードを更新できませんでした。")
+
+    common_event = event.get("commonEventObject") or {}
+    parameters = common_event.get("parameters") or {}
+    try:
+        current_count = int(parameters.get("current_count"))
+    except (TypeError, ValueError):
+        return _message_response(event, "情報を取得できませんでした。")
+    if current_count < 1:
+        return _message_response(event, "情報を取得できませんでした。")
+
+    form_inputs = common_event.get("formInputs") or {}
+    legacy_inputs = event.get("formInput") or {}
+    tasks = [
+        {
+            "title": _text_input_value(form_inputs, legacy_inputs, f"task_title_{row_number}"),
+            "progress": _text_input_value(form_inputs, legacy_inputs, f"task_progress_{row_number}"),
+        }
+        for row_number in range(1, current_count + 1)
+    ]
+
+    if action_name == "addTaskRow":
+        tasks.append({"title": "", "progress": ""})
+    elif action_name == "removeTaskRow":
+        try:
+            remove_index = int(parameters.get("remove_index"))
+        except (TypeError, ValueError):
+            return _message_response(event, "削除する行を特定できませんでした。")
+        if remove_index < 2 or remove_index > current_count:
+            return _message_response(event, "削除する行を特定できませんでした。")
+        tasks.pop(remove_index - 1)
+
+    return cards.log_card(
+        tasks=tasks,
+        issues=_text_input_value(form_inputs, legacy_inputs, "issues"),
+        tomorrow=_text_input_value(form_inputs, legacy_inputs, "tomorrow"),
+        is_update=True,
+        message_name=message_name,
+    )
 
 def handle_change_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
@@ -161,6 +210,8 @@ def main(request):
         return handle_save_setting(event)
     if action_name == "change_setting":
         return handle_change_setting(event)
+    if action_name in {"addTaskRow", "removeTaskRow"}:
+        return handle_task_row_change(event, action_name)
 
     chat_event = event.get("chat") or {}
     is_added_to_space = (
