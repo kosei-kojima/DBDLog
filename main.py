@@ -277,17 +277,45 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
         isinstance(access_token, str) and bool(access_token),
     )
     if GMAIL_SEND_SCOPE not in authorized_scopes:
+        auth_url = "https://myaccount.google.com/permissions"
         return {
             "action": {
-                "navigations": [],
-                "notification": {
-                    "text": "Gmail送信の権限が必要です。以下のボタンから許可してください。"
-                },
-                "link": {
-                    "url": "https://myaccount.google.com/permissions",
-                    "openAs": "FULL_SIZE",
-                    "onClose": "RELOAD",
-                },
+                "navigations": [
+                    {
+                        "pushCard": {
+                            "header": {
+                                "title": "Gmail 送信の権限が必要です",
+                                "subtitle": "以下のボタンから許可してください",
+                            },
+                            "sections": [
+                                {
+                                    "widgets": [
+                                        {
+                                            "textParagraph": {
+                                                "text": "あなたのメールアドレスから日報を送信するため、Gmail の送信権限を許可してください。"
+                                            }
+                                        },
+                                        {
+                                            "buttonList": {
+                                                "buttons": [
+                                                    {
+                                                        "text": "権限を許可する",
+                                                        "onClick": {
+                                                            "openLink": {
+                                                                "url": auth_url,
+                                                                "openAs": "FULL_SIZE",
+                                                            }
+                                                        },
+                                                    }
+                                                ]
+                                            }
+                                        },
+                                    ]
+                                }
+                            ],
+                        }
+                    }
+                ]
             }
         }
 
