@@ -270,11 +270,17 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
 
     authorization = event.get("authorizationEventObject") or {}
     authorized_scopes = authorization.get("authorizedScopes") or []
+    access_token = authorization.get("userOAuthToken")
+    logging.info(
+        "submitLog authorization state: gmail_send_authorized=%s user_oauth_token_present=%s",
+        GMAIL_SEND_SCOPE in authorized_scopes,
+        isinstance(access_token, str) and bool(access_token),
+    )
     if GMAIL_SEND_SCOPE not in authorized_scopes:
         return {"requesting_google_scopes": {"scopes": [GMAIL_SEND_SCOPE]}}
 
-    access_token = authorization.get("userOAuthToken")
     if not isinstance(access_token, str) or not access_token:
+        logging.warning("submitLog has no user OAuth token despite the Gmail send scope being authorized")
         return _message_response(event, "Gmailの認証情報を取得できませんでした。もう一度お試しください。")
     user_id = extract_user_id(event)
     if not user_id:
@@ -398,6 +404,7 @@ def main(request):
         return "Expected a JSON object", 400
 
     action_name = clicked_action_name(event)
+    logging.info("Received Google Chat action: %s", action_name or "<none>")
     if action_name == "save_setting":
         return handle_save_setting(event)
     if action_name == "change_setting":
@@ -417,4 +424,5 @@ def main(request):
     if is_added_to_space and _is_direct_message_added(event):
         return handle_change_setting(event)
 
+    logging.warning("Received a Google Chat event with no matching action")
     return {}
