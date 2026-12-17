@@ -1,8 +1,21 @@
+import base64
+import json
+import logging
+from datetime import datetime
+from email.message import EmailMessage
+from email.utils import parseaddr
 from typing import Any, Optional
+from urllib.error import HTTPError, URLError
+from urllib.request import Request as UrlRequest, urlopen
+from zoneinfo import ZoneInfo
+
 import cards
 import log_template
 import functions_framework
 from google.cloud import firestore
+
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
     chat_event = event.get("chat") or {}
@@ -250,6 +263,115 @@ def handle_change_setting(event: dict[str, Any], update_existing_message: bool =
         message_name=message_name,
     )
 
+def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
+    message_name = extract_message_name(event)
+    if not message_name:
+        return _message_response(event, "日報カードを更新できませんでした。")
+
+    authorization = event.get("authorizationEventObject") or {}
+    authorized_scopes = authorization.get("authorizedScopes") or []
+    if GMAIL_SEND_SCOPE not in authorized_scopes:
+        return {"requesting_google_scopes": {"scopes": [GMAIL_SEND_SCOPE]}}
+
+    access_token = authorization.get("userOAuthToken")
+    if not isinstance(access_token, str) or not access_token:
+        return _message_response(event, "Gmailの認証情報を取得できませんでした。再度お試しください。")
+
+    user_id = extract_user_id(event)
+    if not user_id:
+        return _message_response(event, "ユーザー情報を取得できないため、日報を送信できませんでした。")
+    document_id = user_id.rsplit("/", 1)[-1]
+    if not document_id:
+        return _message_response(event, "ユーザー情報を取得できないため、日報を送信できませんでした。")
+
+    common_event = event.get("commonEventObject") or {}
+    parameters = common_event.get("parameters") or {}
+    try:
+        current_count = int(parameters.get("current_count"))
+    except (TypeError, ValueError):
+        return _message_response(event, "業務行の情報を取得できませんでした。")
+    if current_count < 1:
+        return _message_response(event, "業務行の情報を取得できませんでした。")
+
+    form_inputs = common_event.get("formInputs") or {}
+    legacy_inputs = event.get("formInput") or {}
+    tasks = [
+        {
+            "title": _text_input_value(form_inputs, legacy_inputs, f"task_title_{row_number}"),
+            "progress": _text_input_value(form_inputs, legacy_inputs, f"task_progress_{row_number}"),
+        }
+        for row_number in range(1, current_count + 1)
+    ]
+    issues = _text_input_value(form_inputs, legacy_inputs, "issues")
+    feeling = _text_input_value(form_inputs, legacy_inputs, "feeling")
+    tomorrow = _text_input_value(form_inputs, legacy_inputs, "tomorrow")
+
+    db = firestore.Client(database="dbd-log-setting-data")
+    snapshot = db.collection("setting-data").document(document_id).get()
+    setting_info = snapshot.to_dict() or {}
+    recipient = setting_info.get("to_email") or ""
+    if not isinstance(recipient, str):
+        recipient = ""
+    _, parsed_recipient = parseaddr(recipient)
+    if parsed_recipient != recipient or "@" not in recipient:
+        return cards.log_card(
+            tasks=tasks,
+            issues=issues,
+            feeling=feeling,
+            tomorrow=tomorrow,
+            send_status="設定画面で有効な通知先メールアドレスを登録してください。",
+            is_update=True,
+            message_name=message_name,
+        )
+
+    report = log_template.render_log(
+        user_name=setting_info.get("user_name") or "",
+        tasks=tasks,
+        issues=issues,
+        tomorrow=tomorrow,
+        feeling=feeling,
+    )
+    date = datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y年%m月%d日")
+    subject = f"【日報】{date}"
+    message = EmailMessage()
+    message["To"] = recipient
+    message["Subject"] = subject
+    message.set_content(report)
+    payload = json.dumps({
+        "raw": base64.urlsafe_b64encode(message.as_bytes()).decode("ascii"),
+    }).encode("utf-8")
+    request = UrlRequest(
+        GMAIL_SEND_URL,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=15) as response:
+            response.read()
+    except HTTPError as error:
+        logging.error("Gmail API returned HTTP %s while sending a daily report", error.code)
+        send_status = f"メール送信に失敗しました（Gmail API: HTTP {error.code}）。"
+    except URLError as error:
+        logging.error("Could not connect to Gmail API: %s", error.reason)
+        send_status = "Gmailに接続できず、メールを送信できませんでした。"
+    else:
+        send_status = f"{recipient} に日報を送信しました。"
+
+    return cards.log_card(
+        tasks=tasks,
+        issues=issues,
+        feeling=feeling,
+        tomorrow=tomorrow,
+        report_preview=report,
+        send_status=send_status,
+        is_update=True,
+        message_name=message_name,
+    )
 
 def _is_direct_message_added(event: dict[str, Any]) -> bool:
     chat_event = event.get("chat") or {}
@@ -285,6 +407,8 @@ def main(request):
         return handle_show_text(event)
     if action_name in {"addTaskRow", "removeTaskRow"}:
         return handle_task_row_change(event, action_name)
+    if action_name == "submitLog":
+        return handle_submit_log(event)
 
     chat_event = event.get("chat") or {}
     is_added_to_space = (

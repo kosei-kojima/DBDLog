@@ -50,7 +50,7 @@ def setting_card(user_name: str = "", to_email: str = "", message_name: Optional
     )
 
 
-def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", feeling: str = "", report_preview: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
+def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", feeling: str = "", report_preview: Optional[str] = None, send_status: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
     if is_update and message_name is None:
         raise ValueError("message_nameは更新では必須項目です")
 
@@ -152,6 +152,18 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                 ],
             }
         )
+    if send_status is not None:
+        sections.append(
+            {
+                "widgets": [
+                    {
+                        "textParagraph": {
+                            "text": escape(send_status),
+                        }
+                    }
+                ]
+            }
+        )
     sections.append(
         {
             "widgets": [
@@ -160,6 +172,7 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                         cc.button(
                             text="日報を送信",
                             function="submitLog",
+                            extra_params={"current_count": str(len(task_list))},
                         ),
                         cc.button(
                             text="現在の文章を確認",
