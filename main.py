@@ -278,9 +278,16 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     )
     if GMAIL_SEND_SCOPE not in authorized_scopes:
         return {
-            "stateChanged": True,
-            "authorization": {
-                "requestingOAuthScopes": [GMAIL_SEND_SCOPE]
+            "action": {
+                "navigations": [],
+                "notification": {
+                    "text": "Gmail送信の権限が必要です。以下のボタンから許可してください。"
+                },
+                "link": {
+                    "url": "https://myaccount.google.com/permissions",
+                    "openAs": "FULL_SIZE",
+                    "onClose": "RELOAD",
+                },
             }
         }
 
