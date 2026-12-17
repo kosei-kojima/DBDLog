@@ -97,8 +97,10 @@ def is_save_setting_click(event: dict[str, Any]) -> bool:
     return clicked_action_name(event) == "save_setting"
 
 
-def _message_response(event: dict[str, Any], text: str) -> dict[str, Any]:
-    message = {"text": text}
+def _message_response(event: dict[str, Any], text: str, cards_v2: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    message: dict[str, Any] = {"text": text}
+    if cards_v2:
+        message["cardsV2"] = cards_v2
     if "commonEventObject" not in event and "chat" not in event:
         return message
     return {
@@ -278,46 +280,45 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     )
     if GMAIL_SEND_SCOPE not in authorized_scopes:
         auth_url = "https://myaccount.google.com/permissions"
-        return {
-            "action": {
-                "navigations": [
-                    {
-                        "pushCard": {
-                            "header": {
-                                "title": "Gmail 送信の権限が必要です",
-                                "subtitle": "以下のボタンから許可してください",
-                            },
-                            "sections": [
+        auth_card = [
+            {
+                "cardId": "gmail-auth-card",
+                "card": {
+                    "header": {
+                        "title": "Gmail 送信の権限が必要です",
+                        "subtitle": "以下のボタンから許可してください",
+                    },
+                    "sections": [
+                        {
+                            "widgets": [
                                 {
-                                    "widgets": [
-                                        {
-                                            "textParagraph": {
-                                                "text": "あなたのメールアドレスから日報を送信するため、Gmail の送信権限を許可してください。"
+                                    "textParagraph": {
+                                        "text": "あなたのメールアドレスから日報を送信するため、Gmail の送信権限を許可してください。"
+                                    }
+                                },
+                                {
+                                    "buttonList": {
+                                        "buttons": [
+                                            {
+                                                "text": "権限を許可する",
+                                                "onClick": {
+                                                    "openLink": {"url": auth_url}
+                                                },
                                             }
-                                        },
-                                        {
-                                            "buttonList": {
-                                                "buttons": [
-                                                    {
-                                                        "text": "権限を許可する",
-                                                        "onClick": {
-                                                            "openLink": {
-                                                                "url": auth_url,
-                                                                "openAs": "FULL_SIZE",
-                                                            }
-                                                        },
-                                                    }
-                                                ]
-                                            }
-                                        },
-                                    ]
-                                }
-                            ],
+                                        ]
+                                    }
+                                },
+                            ]
                         }
-                    }
-                ]
+                    ],
+                },
             }
-        }
+        ]
+        return _message_response(
+            event,
+            "Gmail送信の権限が必要です。",
+            cards_v2=auth_card,
+        )
 
     if not isinstance(access_token, str) or not access_token:
         logging.warning("submitLog has no user OAuth token despite the Gmail send scope being authorized")
