@@ -1,6 +1,6 @@
 from typing import Any, Optional
 import cards
-import daily_report_template
+import log_template
 import functions_framework
 from google.cloud import firestore
 
@@ -163,6 +163,7 @@ def handle_task_row_change(event: dict[str, Any], action_name: str) -> dict[str,
         tasks=tasks,
         issues=_text_input_value(form_inputs, legacy_inputs, "issues"),
         tomorrow=_text_input_value(form_inputs, legacy_inputs, "tomorrow"),
+        feeling=_text_input_value(form_inputs, legacy_inputs, "feeling"),
         is_update=True,
         message_name=message_name,
     )
@@ -195,24 +196,27 @@ def handle_show_text(event: dict[str, Any]) -> dict[str, Any]:
         for row_number in range(1, current_count + 1)
     ]
     issues = _text_input_value(form_inputs, legacy_inputs, "issues")
+    feeling = _text_input_value(form_inputs, legacy_inputs, "feeling")
     tomorrow = _text_input_value(form_inputs, legacy_inputs, "tomorrow")
     document_id = user_id.rsplit("/", 1)[-1]
     if not document_id:
         return _message_response(event, "ユーザー情報を取得できないため、日報を作成できませんでした。")
 
     db = firestore.Client(database="dbd-log-setting-data")
-    snapshot = db.collection("setting-data").document(document_id).get()
-    setting_info = snapshot.to_dict() or {}
-    report = daily_report_template.render_daily_report(
+    setting_data = db.collection("setting-data").document(document_id).get()
+    setting_info = setting_data.to_dict() or {}
+    report = log_template.render_log(
         user_name=setting_info.get("user_name") or "",
         tasks=tasks,
         issues=issues,
         tomorrow=tomorrow,
+        feeling=feeling,
     )
     return cards.log_card(
         tasks=tasks,
         issues=issues,
         tomorrow=tomorrow,
+        feeling=feeling,
         report_preview=report,
         is_update=True,
         message_name=message_name,
@@ -238,8 +242,8 @@ def handle_change_setting(event: dict[str, Any], update_existing_message: bool =
         )
 
     db = firestore.Client(database="dbd-log-setting-data")
-    snapshot = db.collection("setting-data").document(document_id).get()
-    setting_info = snapshot.to_dict() or {}
+    setting_data = db.collection("setting-data").document(document_id).get()
+    setting_info = setting_data.to_dict() or {}
     return cards.setting_card(
         user_name=setting_info.get("user_name") or "",
         to_email=setting_info.get("to_email") or "",

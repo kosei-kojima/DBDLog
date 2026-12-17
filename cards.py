@@ -50,7 +50,7 @@ def setting_card(user_name: str = "", to_email: str = "", message_name: Optional
     )
 
 
-def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", report_preview: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
+def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", feeling: str = "", report_preview: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
     if is_update and message_name is None:
         raise ValueError("message_nameは更新では必須項目です")
 
@@ -122,6 +122,18 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                     label="明日の予定（複数行可）",
                     hint="明日のタスクや予定を何行でも記入できます。",
                     value=tomorrow,
+                    input_type="MULTIPLE_LINE",
+                ),
+            ],
+        },
+        {
+            "header": "所感",
+            "widgets": [
+                cc.text_input(
+                    name="feeling",
+                    label="所感（複数行可）",
+                    hint="本日の気づきや振り返りを入力してください。",
+                    value=feeling,
                     input_type="MULTIPLE_LINE",
                 ),
             ],
