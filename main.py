@@ -277,10 +277,12 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
         isinstance(access_token, str) and bool(access_token),
     )
     if GMAIL_SEND_SCOPE not in authorized_scopes:
-        return _message_response(
-            event,
-            "Gmail送信の権限がまだ許可されていません。権限を許可してから再度お試しください。",
-        )
+        return {
+            "stateChanged": True,
+            "authorization": {
+                "requestingOAuthScopes": [GMAIL_SEND_SCOPE]
+            }
+        }
 
     if not isinstance(access_token, str) or not access_token:
         logging.warning("submitLog has no user OAuth token despite the Gmail send scope being authorized")
