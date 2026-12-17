@@ -271,10 +271,11 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     authorization = event.get("authorizationEventObject") or {}
     access_token = authorization.get("userOAuthToken")
     if not isinstance(access_token, str) or not access_token:
-        return _message_response(
-            event,
-            "Gmailの認証情報を取得できませんでした。権限の許可状態を確認して再度お試しください。",
-        )
+        return {
+            "authorizationException": {
+                "authorizedAccount": False,
+            },
+        }
     user_id = extract_user_id(event)
     if not user_id:
         return _message_response(event, "ユーザー情報を取得できないため、日報を送信できませんでした。")
