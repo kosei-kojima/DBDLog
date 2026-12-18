@@ -10,7 +10,6 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 
 import cards
-import card_component
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.cloud import firestore
 from google.oauth2 import id_token
@@ -235,6 +234,9 @@ def verify_chat_request(request: Any) -> bool:
     service_account_email = os.environ.get("CHAT_SERVICE_ACCOUNT_EMAIL")
     if not service_account_email:
         raise RuntimeError("CHAT_SERVICE_ACCOUNT_EMAIL is not configured")
+    endpoint_url = os.environ.get("CHAT_ENDPOINT_URL")
+    if not endpoint_url:
+        raise RuntimeError("CHAT_ENDPOINT_URL is not configured")
 
     authorization = request.headers.get("Authorization", "")
     if not authorization.startswith("Bearer "):
@@ -244,7 +246,7 @@ def verify_chat_request(request: Any) -> bool:
         claims = id_token.verify_oauth2_token(
             bearer_token,
             GoogleAuthRequest(),
-            audience=card_component.CLOUD_RUN_URL,
+            audience=endpoint_url,
         )
     except ValueError:
         return False
