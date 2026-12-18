@@ -36,4 +36,4 @@ jobs:
             --entry-point=main \
             --trigger-http \
             --allow-unauthenticated \
-            --update-env-vars=CHAT_ENDPOINT_URL=https://dbd-log-kncmmn6wjq-an.a.run.app
+            --update-env-vars=CHAT_ENDPOINT_URL=https://dbd-log-kncmmn6wjq-an.a.run.app,CHAT_ENDPOINT_ALIAS_URL=https://asia-northeast1-dbd-logs.cloudfunctions.net/DBD-log
