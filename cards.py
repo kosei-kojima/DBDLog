@@ -50,7 +50,7 @@ def setting_card(user_name: str = "", to_email: str = "", message_name: Optional
     )
 
 
-def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", feeling: str = "", report_preview: Optional[str] = None, send_status: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
+def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tomorrow: str = "", feeling: str = "", report_preview: Optional[str] = None, send_status: Optional[str] = None, authorization_url: Optional[str] = None, is_update: bool = False, message_name: Optional[str] = None,) -> dict[str, Any]:
     if is_update and message_name is None:
         raise ValueError("message_nameは更新では必須項目です")
 
@@ -162,6 +162,31 @@ def log_card(tasks: Optional[list[dict[str, str]]] = None, issues: str = "", tom
                         }
                     }
                 ]
+            }
+        )
+    if authorization_url is not None:
+        sections.append(
+            {
+                "header": "Gmail連携",
+                "widgets": [
+                    {
+                        "textParagraph": {
+                            "text": "Googleアカウントを連携後、同じフォームの「日報を送信」をもう一度押してください。",
+                        }
+                    },
+                    {
+                        "buttonList": {
+                            "buttons": [
+                                {
+                                    "text": "Googleアカウントを連携",
+                                    "onClick": {
+                                        "openLink": {"url": authorization_url},
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                ],
             }
         )
     sections.append(
