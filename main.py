@@ -1,21 +1,33 @@
 import base64
+import html
 import json
 import logging
-from datetime import datetime
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import parseaddr
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request as UrlRequest, urlopen
 from zoneinfo import ZoneInfo
 
 import cards
+import card_component
 import log_template
 import functions_framework
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import id_token
 from google.cloud import firestore
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+OAUTH_STATE_TTL = timedelta(minutes=10)
+OAUTH_STATE_COLLECTION = "oauth-states"
+OAUTH_TOKEN_COLLECTION = "oauth-tokens"
 
 def extract_user_id(event: dict[str, Any]) -> Optional[str]:
     chat_event = event.get("chat") or {}
@@ -110,6 +122,220 @@ def _message_response(event: dict[str, Any], text: str, cards_v2: list[dict[str,
             }
         }
     }
+
+
+def _oauth_settings() -> Optional[tuple[str, str, str]]:
+    client_id = os.environ.get("OAUTH_CLIENT_ID")
+    client_secret = os.environ.get("OAUTH_CLIENT_SECRET")
+    redirect_uri = os.environ.get("OAUTH_REDIRECT_URI")
+    if not client_id or not client_secret or not redirect_uri:
+        missing = [
+            name
+            for name, value in (
+                ("OAUTH_CLIENT_ID", client_id),
+                ("OAUTH_CLIENT_SECRET", client_secret),
+                ("OAUTH_REDIRECT_URI", redirect_uri),
+            )
+            if not value
+        ]
+        logging.error("OAuth configuration is missing environment variables: %s", ", ".join(missing))
+        return None
+    return client_id, client_secret, redirect_uri
+
+
+def _begin_oauth_authorization(
+    event: dict[str, Any],
+    user_id: str,
+    db: firestore.Client,
+) -> dict[str, Any]:
+    settings = _oauth_settings()
+    if settings is None:
+        return _message_response(event, "Gmail連携の設定が不足しています。管理者にお問い合わせください。")
+
+    client_id, _, redirect_uri = settings
+    state = secrets.token_urlsafe(32)
+    db.collection(OAUTH_STATE_COLLECTION).document(state).set({
+        "user_id": user_id,
+        "expires_at": datetime.now(timezone.utc) + OAUTH_STATE_TTL,
+    })
+    authorization_url = f"{GOOGLE_OAUTH_AUTH_URL}?{urlencode({
+        'client_id': client_id,
+        'redirect_uri': redirect_uri,
+        'response_type': 'code',
+        'scope': GMAIL_SEND_SCOPE,
+        'access_type': 'offline',
+        'prompt': 'consent',
+        'include_granted_scopes': 'true',
+        'state': state,
+    })}"
+    return {
+        "basic_authorization_prompt": {
+            "authorization_url": authorization_url,
+            "resource": "Gmail（日報メール送信）",
+        }
+    }
+
+
+def _post_oauth_form(values: dict[str, str]) -> dict[str, Any]:
+    request = UrlRequest(
+        GOOGLE_OAUTH_TOKEN_URL,
+        data=urlencode(values).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("Google OAuth returned a non-object response")
+    return payload
+
+
+def _consume_oauth_state(db: firestore.Client, state: str) -> Optional[dict[str, Any]]:
+    state_ref = db.collection(OAUTH_STATE_COLLECTION).document(state)
+
+    @firestore.transactional
+    def consume(transaction: firestore.Transaction) -> Optional[dict[str, Any]]:
+        snapshot = state_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return None
+        state_data = snapshot.to_dict() or {}
+        transaction.delete(state_ref)
+        return state_data
+
+    state_data = consume(db.transaction())
+    if state_data is None:
+        return None
+    expires_at = state_data.get("expires_at")
+    if not isinstance(expires_at, datetime):
+        return None
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        return None
+    return state_data
+
+
+def _oauth_callback_page(message: str, status: int = 200) -> tuple[str, int, dict[str, str]]:
+    body = (
+        "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\">"
+        "<title>Gmail連携</title><body><p>"
+        f"{html.escape(message)}"
+        "</p></body></html>"
+    )
+    return body, status, {"Content-Type": "text/html; charset=utf-8"}
+
+
+def _oauth_error_code(error: HTTPError) -> Optional[str]:
+    try:
+        payload = json.loads(error.read().decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    code = payload.get("error")
+    return code if isinstance(code, str) else None
+
+
+def handle_oauth_callback(request: Any):
+    state = request.args.get("state")
+    if not state:
+        return _oauth_callback_page("認証状態を確認できません。Chatからもう一度連携してください。", 400)
+
+    db = firestore.Client(database="dbd-log-setting-data")
+    state_data = _consume_oauth_state(db, state)
+    if state_data is None:
+        return _oauth_callback_page("認証リンクの有効期限が切れました。Chatからもう一度連携してください。", 400)
+
+    if request.args.get("error"):
+        return _oauth_callback_page("Gmail連携はキャンセルされました。Chatに戻って再度お試しください。")
+
+    code = request.args.get("code")
+    user_id = state_data.get("user_id")
+    if not code or not isinstance(user_id, str):
+        return _oauth_callback_page("認証結果を確認できません。Chatからもう一度連携してください。", 400)
+
+    settings = _oauth_settings()
+    if settings is None:
+        return _oauth_callback_page("Gmail連携のサーバー設定が不足しています。管理者にお問い合わせください。", 500)
+    client_id, client_secret, redirect_uri = settings
+    try:
+        token_data = _post_oauth_form({
+            "code": code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        })
+    except HTTPError as error:
+        logging.error("Google OAuth code exchange failed with HTTP %s", error.code)
+        return _oauth_callback_page("Googleとの認証に失敗しました。Chatからもう一度お試しください。", 502)
+    except URLError:
+        logging.error("Could not connect to Google OAuth token endpoint")
+        return _oauth_callback_page("Googleに接続できませんでした。時間をおいて再度お試しください。", 502)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        logging.exception("Google OAuth returned an invalid token response")
+        return _oauth_callback_page("Googleから不正な認証応答が返されました。", 502)
+
+    access_token = token_data.get("access_token")
+    granted_scopes = token_data.get("scope")
+    if (
+        not isinstance(access_token, str)
+        or not isinstance(granted_scopes, str)
+        or GMAIL_SEND_SCOPE not in granted_scopes.split()
+    ):
+        return _oauth_callback_page("Gmail送信の権限が確認できませんでした。", 403)
+
+    document_id = user_id.rsplit("/", 1)[-1]
+    if not document_id:
+        return _oauth_callback_page("Chatユーザーを特定できませんでした。", 400)
+    token_ref = db.collection(OAUTH_TOKEN_COLLECTION).document(document_id)
+    existing_token = token_ref.get().to_dict() or {}
+    refresh_token = token_data.get("refresh_token") or existing_token.get("refresh_token")
+    if not isinstance(refresh_token, str) or not refresh_token:
+        return _oauth_callback_page("更新用トークンを取得できませんでした。Googleアカウントの連携を再試行してください。", 502)
+
+    token_ref.set({
+        "refresh_token": refresh_token,
+        "updated_at": datetime.now(timezone.utc),
+    }, merge=True)
+    return _oauth_callback_page("Gmail連携が完了しました。Chatに戻り、「日報を送信」をもう一度押してください。")
+
+
+def _refresh_google_access_token(refresh_token: str, settings: tuple[str, str, str]) -> str:
+    client_id, client_secret, _ = settings
+    token_data = _post_oauth_form({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    })
+    access_token = token_data.get("access_token")
+    if not isinstance(access_token, str) or not access_token:
+        raise ValueError("Google OAuth token response did not contain an access token")
+    return access_token
+
+
+def _verify_chat_request(request: Any) -> bool:
+    service_account_email = os.environ.get("CHAT_SERVICE_ACCOUNT_EMAIL")
+    if not service_account_email:
+        raise RuntimeError("CHAT_SERVICE_ACCOUNT_EMAIL is not configured")
+
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer "):
+        return False
+    bearer_token = authorization[len("Bearer "):]
+    try:
+        claims = id_token.verify_oauth2_token(
+            bearer_token,
+            GoogleAuthRequest(),
+            audience=card_component.CLOUD_RUN_URL,
+        )
+    except ValueError:
+        return False
+    return (
+        claims.get("email") == service_account_email
+        and claims.get("email_verified") is True
+    )
 
 def handle_save_setting(event: dict[str, Any]) -> dict[str, Any]:
     user_id = extract_user_id(event)
@@ -270,59 +496,6 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     if not message_name:
         return _message_response(event, "日報カードを更新できませんでした。")
 
-    authorization = event.get("authorizationEventObject") or {}
-    authorized_scopes = authorization.get("authorizedScopes") or []
-    access_token = authorization.get("userOAuthToken")
-    logging.info(
-        "submitLog authorization state: gmail_send_authorized=%s user_oauth_token_present=%s",
-        GMAIL_SEND_SCOPE in authorized_scopes,
-        isinstance(access_token, str) and bool(access_token),
-    )
-    if GMAIL_SEND_SCOPE not in authorized_scopes:
-        auth_url = "https://myaccount.google.com/permissions"
-        auth_card = [
-            {
-                "cardId": "gmail-auth-card",
-                "card": {
-                    "header": {
-                        "title": "Gmail 送信の権限が必要です",
-                        "subtitle": "以下のボタンから許可してください",
-                    },
-                    "sections": [
-                        {
-                            "widgets": [
-                                {
-                                    "textParagraph": {
-                                        "text": "あなたのメールアドレスから日報を送信するため、Gmail の送信権限を許可してください。"
-                                    }
-                                },
-                                {
-                                    "buttonList": {
-                                        "buttons": [
-                                            {
-                                                "text": "権限を許可する",
-                                                "onClick": {
-                                                    "openLink": {"url": auth_url}
-                                                },
-                                            }
-                                        ]
-                                    }
-                                },
-                            ]
-                        }
-                    ],
-                },
-            }
-        ]
-        return _message_response(
-            event,
-            "Gmail送信の権限が必要です。",
-            cards_v2=auth_card,
-        )
-
-    if not isinstance(access_token, str) or not access_token:
-        logging.warning("submitLog has no user OAuth token despite the Gmail send scope being authorized")
-        return _message_response(event, "Gmailの認証情報を取得できませんでした。もう一度お試しください。")
     user_id = extract_user_id(event)
     if not user_id:
         return _message_response(event, "ユーザー情報を取得できないため、日報を送信できませんでした。")
@@ -330,6 +503,7 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     if not document_id:
         return _message_response(event, "ユーザー情報を取得できないため、日報を送信できませんでした。")
 
+    db = firestore.Client(database="dbd-log-setting-data")
     common_event = event.get("commonEventObject") or {}
     parameters = common_event.get("parameters") or {}
     try:
@@ -352,7 +526,6 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
     feeling = _text_input_value(form_inputs, legacy_inputs, "feeling")
     tomorrow = _text_input_value(form_inputs, legacy_inputs, "tomorrow")
 
-    db = firestore.Client(database="dbd-log-setting-data")
     snapshot = db.collection("setting-data").document(document_id).get()
     setting_info = snapshot.to_dict() or {}
     recipient = setting_info.get("to_email") or ""
@@ -377,6 +550,36 @@ def handle_submit_log(event: dict[str, Any]) -> dict[str, Any]:
         tomorrow=tomorrow,
         feeling=feeling,
     )
+
+    token_ref = db.collection(OAUTH_TOKEN_COLLECTION).document(document_id)
+    token_data = token_ref.get().to_dict() or {}
+    refresh_token = token_data.get("refresh_token")
+    if not isinstance(refresh_token, str) or not refresh_token:
+        return _begin_oauth_authorization(event, user_id, db)
+
+    oauth_settings = _oauth_settings()
+    if oauth_settings is None:
+        return _message_response(event, "Gmail連携の設定が不足しています。管理者にお問い合わせください。")
+    try:
+        access_token = _refresh_google_access_token(refresh_token, oauth_settings)
+    except HTTPError as error:
+        error_code = _oauth_error_code(error)
+        logging.error(
+            "Google OAuth token refresh failed with HTTP %s (OAuth error: %s)",
+            error.code,
+            error_code or "unknown",
+        )
+        if error_code == "invalid_grant":
+            token_ref.delete()
+            return _begin_oauth_authorization(event, user_id, db)
+        return _message_response(event, "Gmailの認証情報を更新できませんでした。時間をおいて再度お試しください。")
+    except URLError:
+        logging.error("Could not connect to Google OAuth token endpoint")
+        return _message_response(event, "Googleに接続できず、メールを送信できませんでした。")
+    except ValueError:
+        logging.exception("Google OAuth returned an invalid token response")
+        return _message_response(event, "Googleから不正な認証応答が返されました。")
+
     date = datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y年%m月%d日")
     subject = f"【日報】{date}"
     message = EmailMessage()
@@ -436,7 +639,19 @@ def _is_direct_message_added(event: dict[str, Any]) -> bool:
 @functions_framework.http
 def main(request):
     if request.method == "GET":
+        if request.path == "/oauth/callback":
+            return handle_oauth_callback(request)
         return {"status": "ok"}
+    if request.method != "POST":
+        return "Method not allowed", 405
+
+    try:
+        is_valid_chat_request = _verify_chat_request(request)
+    except RuntimeError as error:
+        logging.error("%s", error)
+        return "Chat request authentication is not configured", 500
+    if not is_valid_chat_request:
+        return "Unauthorized", 401
 
     event = request.get_json(silent=True)
     if event is None:
