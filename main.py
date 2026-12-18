@@ -9,7 +9,7 @@ from email.message import EmailMessage
 from email.utils import parseaddr
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 from zoneinfo import ZoneInfo
 
@@ -257,7 +257,11 @@ def _oauth_callback_page(message: str, status: int = 200) -> tuple[str, int, dic
         f"{html.escape(message)}"
         "</p></body></html>"
     )
-    return body, status, {"Content-Type": "text/html; charset=utf-8"}
+    return body, status, {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "Referrer-Policy": "no-referrer",
+    }
 
 
 def _oauth_error_code(error: HTTPError) -> Optional[str]:
@@ -674,7 +678,10 @@ def _is_direct_message_added(event: dict[str, Any]) -> bool:
 @functions_framework.http
 def main(request):
     if request.method == "GET":
-        if request.path == "/oauth/callback":
+        if request.path == "/favicon.ico":
+            return "", 204
+        callback_path = urlsplit(os.environ.get("OAUTH_REDIRECT_URI", "")).path
+        if callback_path and request.path == callback_path:
             return handle_oauth_callback(request)
         return {"status": "ok"}
     if request.method != "POST":
