@@ -168,12 +168,47 @@ def _begin_oauth_authorization(
         'include_granted_scopes': 'true',
         'state': state,
     })}"
-    return {
-        "basic_authorization_prompt": {
-            "authorization_url": authorization_url,
-            "resource": "Gmail（日報メール送信）",
+    auth_card = [
+        {
+            "cardId": "gmail-oauth-link",
+            "card": {
+                "header": {
+                    "title": "Gmail連携が必要です",
+                    "subtitle": "あなたのアカウントから日報を送信します。",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "textParagraph": {
+                                    "text": "Googleの認可画面でGmail送信を許可してください。完了後、Chatに戻って「日報を送信」をもう一度押してください。"
+                                }
+                            },
+                            {
+                                "buttonList": {
+                                    "buttons": [
+                                        {
+                                            "text": "Googleアカウントを連携",
+                                            "onClick": {
+                                                "openLink": {
+                                                    "url": authorization_url,
+                                                }
+                                            },
+                                        }
+                                    ]
+                                }
+                            },
+                        ]
+                    }
+                ],
+            },
         }
-    }
+    ]
+    return _message_response(
+        event,
+        "日報を送信するにはGmail連携が必要です。",
+        cards_v2=auth_card,
+    )
 
 
 def _post_oauth_form(values: dict[str, str]) -> dict[str, Any]:
