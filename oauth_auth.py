@@ -237,20 +237,35 @@ def verify_chat_request(request: Any) -> bool:
     endpoint_url = os.environ.get("CHAT_ENDPOINT_URL")
     if not endpoint_url:
         raise RuntimeError("CHAT_ENDPOINT_URL is not configured")
+    endpoint_alias_url = os.environ.get("CHAT_ENDPOINT_ALIAS_URL")
+    endpoint_urls = tuple(url for url in (endpoint_url, endpoint_alias_url) if url)
 
     authorization = request.headers.get("Authorization", "")
     if not authorization.startswith("Bearer "):
         return False
     bearer_token = authorization[len("Bearer "):]
-    try:
-        claims = id_token.verify_oauth2_token(
-            bearer_token,
-            GoogleAuthRequest(),
-            audience=endpoint_url,
-        )
-    except ValueError:
+    auth_request = GoogleAuthRequest()
+    claims = None
+    for endpoint in endpoint_urls:
+        try:
+            claims = id_token.verify_oauth2_token(
+                bearer_token,
+                auth_request,
+                audience=endpoint,
+            )
+            break
+        except ValueError:
+            continue
+    if claims is None:
+        logging.warning("Chat ID token validation failed for configured endpoint audiences")
         return False
-    return (
-        claims.get("email") == service_account_email
-        and claims.get("email_verified") is True
-    )
+
+    email_matches = claims.get("email") == service_account_email
+    email_verified = claims.get("email_verified") is True
+    if not email_matches or not email_verified:
+        logging.warning(
+            "Chat ID token service account claims rejected: email_matches=%s email_verified=%s",
+            email_matches,
+            email_verified,
+        )
+    return email_matches and email_verified
